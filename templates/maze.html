@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <p><b>Goals reached: <span id="score">0</span></b></p>
     <title>Maze Game</title>
     <style>
         body {
@@ -19,13 +20,13 @@
             margin: auto;
         }
         #maze {
-    display: grid;
-    grid-template-columns: repeat(10, 28px);
-    grid-auto-rows: 28px;
-    gap: 2px;
-    justify-content: center;
-    margin: 20px auto;
-}
+            display: grid;
+            grid-template-columns: repeat(10, 28px);
+            grid-auto-rows: 28px;
+            gap: 2px;
+            justify-content: center;
+            margin: 20px auto;
+        }
         .wall {
             background: #334155;
         }
@@ -82,81 +83,108 @@
     </div>
 
     <script>
-        const maze = [
-            "##########",
-            "#S...#...#",
-            "#.##.#.#.#",
-            "#.#..#.#.#",
-            "#.#.##.#.#",
-            "#.#....#.#",
-            "#.####.#.#",
-            "#......#.#",
-            "########G#",
-            "##########"
-        ];
+    const maze = [
+        "##########",
+        "#S...#...#",
+        "#.##.#.#.#",
+        "#.#..#.#.#",
+        "#.#.##.#.#",
+        "#.#....#.#",
+        "#.####.#.#",
+        "#......#.#",
+        "#......#.#",
+        "##########"
+    ];
 
-        let playerX = 1;
-        let playerY = 1;
+    let playerX = 1;
+    let playerY = 1;
+    let goalX = 1;
+    let goalY = 1;
+    let score = 0;
 
-        function drawMaze() {
-            const mazeDiv = document.getElementById("maze");
-            mazeDiv.innerHTML = "";
-
-            for (let y = 0; y < maze.length; y++) {
-                for (let x = 0; x < maze[y].length; x++) {
-                    const cell = document.createElement("div");
-
-                    if (maze[y][x] === "#") {
-                        cell.className = "wall";
-                    } else if (maze[y][x] === "G") {
-                        cell.className = "goal";
-                    } else if (x === playerX && y === playerY) {
-                        cell.className = "player";
-                    } else {
-                        cell.className = "path";
-                    }
-
-                    mazeDiv.appendChild(cell);
+    function reachableCells() {
+        const seen = new Set(["1,1"]);
+        const queue = [[1, 1]];
+        while (queue.length) {
+            const [x, y] = queue.shift();
+            [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx, dy]) => {
+                const nx = x + dx, ny = y + dy;
+                const key = nx + "," + ny;
+                if (maze[ny] && maze[ny][nx] !== "#" && !seen.has(key)) {
+                    seen.add(key);
+                    queue.push([nx, ny]);
                 }
+            });
+        }
+        return Array.from(seen).map(k => k.split(",").map(Number));
+    }
+
+    function placeGoal() {
+        const options = reachableCells().filter(([x, y]) => {
+            const farFromPlayer = Math.abs(x - playerX) + Math.abs(y - playerY) >= 6;
+            return farFromPlayer;
+        });
+        const pick = options[Math.floor(Math.random() * options.length)];
+        goalX = pick[0];
+        goalY = pick[1];
+    }
+
+    function drawMaze() {
+        const mazeDiv = document.getElementById("maze");
+        mazeDiv.innerHTML = "";
+
+        for (let y = 0; y < maze.length; y++) {
+            for (let x = 0; x < maze[y].length; x++) {
+                const cell = document.createElement("div");
+
+                if (x === playerX && y === playerY) {
+                    cell.className = "player";
+                } else if (x === goalX && y === goalY) {
+                    cell.className = "goal";
+                } else if (maze[y][x] === "#") {
+                    cell.className = "wall";
+                } else {
+                    cell.className = "path";
+                }
+
+                mazeDiv.appendChild(cell);
             }
         }
-document.addEventListener("keydown", function(e) {
-    if (e.key === "ArrowUp") move("up");
-    if (e.key === "ArrowDown") move("down");
-    if (e.key === "ArrowLeft") move("left");
-    if (e.key === "ArrowRight") move("right");
-});
+    }
 
-        function move(direction) {
-            let newX = playerX;
-            let newY = playerY;
+    function move(direction) {
+        let newX = playerX;
+        let newY = playerY;
 
-            if (direction === "up") newY--;
-            if (direction === "down") newY++;
-            if (direction === "left") newX--;
-            if (direction === "right") newX++;
+        if (direction === "up") newY--;
+        if (direction === "down") newY++;
+        if (direction === "left") newX--;
+        if (direction === "right") newX++;
 
-            if (
-                newY >= 0 &&
-                newY < maze.length &&
-                newX >= 0 &&
-                newX < maze[newY].length &&
-                maze[newY][newX] !== "#"
-            ) {
-                playerX = newX;
-                playerY = newY;
-            }
+        if (maze[newY] && maze[newY][newX] && maze[newY][newX] !== "#") {
+            playerX = newX;
+            playerY = newY;
+        }
 
-            drawMaze();
-
-            if (maze[playerY][playerX] === "G") {
-                setTimeout(() => {
-                    alert("You reached the goal!");
-                }, 100);
-            }
+        if (playerX === goalX && playerY === goalY) {
+            score++;
+            document.getElementById("score").innerText = score;
+            placeGoal();
         }
 
         drawMaze();
-    </script>
+    }
+
+    document.addEventListener("keydown", function(e) {
+        if (e.key === "ArrowUp") { e.preventDefault(); move("up"); }
+        if (e.key === "ArrowDown") { e.preventDefault(); move("down"); }
+        if (e.key === "ArrowLeft") { e.preventDefault(); move("left"); }
+        if (e.key === "ArrowRight") { e.preventDefault(); move("right"); }
+    });
+
+    placeGoal();
+    drawMaze();
+</script>
+
 </body>
 </html>
