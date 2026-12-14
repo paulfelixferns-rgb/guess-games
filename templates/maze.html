@@ -118,6 +118,12 @@
                 }
             }
         }
+document.addEventListener("keydown", function(e) {
+    if (e.key === "ArrowUp") move("up");
+    if (e.key === "ArrowDown") move("down");
+    if (e.key === "ArrowLeft") move("left");
+    if (e.key === "ArrowRight") move("right");
+});
 
         function move(direction) {
             let newX = playerX;
