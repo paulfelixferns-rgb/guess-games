@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Carrom</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #d9f2d9; text-align: center; margin: 0; padding: 8px; }
+        .card { background: white; max-width: 480px; margin: auto; padding: 10px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        h1 { font-size: 24px; margin: 6px 0; }
+        canvas { width: 100%; max-width: 440px; height: auto; touch-action: none; border-radius: 10px; }
+        .info { font-size: 17px; font-weight: bold; margin: 6px 0; }
+        input[type=range] { width: 90%; max-width: 420px; height: 30px; }
+        button { padding: 12px 22px; font-size: 16px; border: none; border-radius: 10px; background: #b45309; color: white; }
+        .back { display: inline-block; margin-top: 12px; font-size: 17px; color: #2563eb; text-decoration: none; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>Carrom</h1>
+    <p class="info">Score: <span id="score">0</span> | Shots: <span id="shots">0</span></p>
+    <p id="msg">Slide the striker, then drag back on the board and release.</p>
+    <canvas id="c"></canvas>
+    <p>Striker position</p>
+    <input type="range" id="sx" min="60" max="300" value="180">
+    <p>White coin = 20, black coin = 10, queen (red) = 50. Potting the striker costs 10.</p>
+    <button onclick="resetGame()">New Game</button><br>
+    <a class="back" href="/">Back to Games</a>
+</div>
+
+<script>
+const c = document.getElementById("c"), ctx = c.getContext("2d");
+const W = 360, H = 360, PR = 22, BASE = H - 50;
+c.width = W; c.height = H;
+const pockets = [[0,0],[W,0],[0,H],[W,H]];
+let coins, striker, score, shots, shooting, potted, start = null, cur = null;
+
+function mk(x, y, r, m, col, type, v) {
+    return {x, y, vx:0, vy:0, r, m, col, type, v, in:false};
+}
+
+function resetGame() {
+    coins = [];
+    const cx = W/2, cy = H/2;
+    coins.push(mk(cx, cy, 9, 1, "#dc2626", "queen", 50));
+    for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI/3;
+        const white = i % 2 === 0;
+        coins.push(mk(cx + Math.cos(a)*19.5, cy + Math.sin(a)*19.5, 9, 1,
+            white ? "#fef3c7" : "#1f2937", white ? "white" : "black", white ? 20 : 10));
+    }
+    for (let i = 0; i < 12; i++) {
+        const a = Math.PI/12 + i * Math.PI/6;
+        const white = i % 2 === 0;
+        coins.push(mk(cx + Math.cos(a)*38, cy + Math.sin(a)*38, 9, 1,
+            white ? "#fef3c7" : "#1f2937", white ? "white" : "black", white ? 20 : 10));
+    }
+    striker = mk(180, BASE, 12, 2.6, "#3b82f6", "striker", 0);
+    document.getElementById("sx").value = 180;
+    score = 0; shots = 0; shooting = false; potted = [];
+    document.getElementById("msg").innerText = "Slide the striker, then drag back on the board and release.";
+    updateInfo();
+}
+
+function updateInfo() {
+    document.getElementById("score").innerText = score;
+    document.getElementById("shots").innerText = shots;
+}
+
+document.getElementById("sx").addEventListener("input", e => {
+    if (!shooting) { striker.x = parseInt(e.target.value); striker.y = BASE; }
+});
+
+function collide(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = a.r + b.r;
+    if (d === 0 || d >= min) return;
+    const nx = dx/d, ny = dy/d, o = min - d;
+    a.x -= nx*o*b.m/(a.m+b.m); a.y -= ny*o*b.m/(a.m+b.m);
+    b.x += nx*o*a.m/(a.m+b.m); b.y += ny*o*a.m/(a.m+b.m);
+    const rv = (b.vx-a.vx)*nx + (b.vy-a.vy)*ny;
+    if (rv < 0) {
+        const j = -(1+0.85)*rv/(1/a.m + 1/b.m);
+        a.vx -= j*nx/a.m; a.vy -= j*ny/a.m;
+        b.vx += j*nx/b.m; b.vy += j*ny/b.m;
+    }
+}
+
+function all() { return coins.concat([striker]).filter(b => !b.in); }
+
+function step() {
+    const n = 4, live = all();
+    for (let s = 0; s < n; s++) {
+        live.forEach(b => {
+            if (b.in) return;
+            b.x += b.vx/n; b.y += b.vy/n;
+            const f = Math.pow(0.978, 1/n); b.vx *= f; b.vy *= f;
+            for (const p of pockets) {
+                if (Math.hypot(b.x-p[0], b.y-p[1]) < PR) { potBall(b); return; }
+            }
+            if (b.x < b.r) { b.x = b.r; b.vx = -b.vx*0.85; }
+            if (b.x > W-b.r) { b.x = W-b.r; b.vx = -b.vx*0.85; }
+            if (b.y < b.r) { b.y = b.r; b.vy = -b.vy*0.85; }
+            if (b.y > H-b.r) { b.y = H-b.r; b.vy = -b.vy*0.85; }
+        });
+        for (let i = 0; i < live.length; i++)
+            for (let j = i+1; j < live.length; j++)
+                if (!live[i].in && !live[j].in) collide(live[i], live[j]);
+    }
+    live.forEach(b => { if (Math.hypot(b.vx, b.vy) < 0.04) b.vx = b.vy = 0; });
+}
+
+function potBall(b) {
+    b.in = true; b.vx = b.vy = 0;
+    if (b.type === "striker") score -= 10; else score += b.v;
+    potted.push(b);
+}
+
+function moving() { return all().some(b => b.vx || b.vy); }
+
+function endShot() {
+    shooting = false;
+    let msg = "Your shot.";
+    if (striker.in) { msg = "Foul! Striker potted: -10."; }
+    striker.in = false; striker.vx = striker.vy = 0;
+    striker.x = parseInt(document.getElementById("sx").value); striker.y = BASE;
+    potted = [];
+    if (!coins.some(b => !b.in)) msg = "Board cleared! Final score: " + score;
+    document.getElementById("msg").innerText = msg;
+    updateInfo();
+}
+
+function pos(e) {
+    const r = c.getBoundingClientRect();
+    return {x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height};
+}
+
+c.addEventListener("pointerdown", e => { if (!shooting) { start = pos(e); cur = start; } });
+c.addEventListener("pointermove", e => { if (start) cur = pos(e); });
+window.addEventListener("pointerup", () => {
+    if (!start) return;
+    const dx = start.x - cur.x, dy = start.y - cur.y, len = Math.hypot(dx, dy);
+    if (len > 8) {
+        const p = Math.min(len, 120) / 120 * 20;
+        striker.vx = dx/len * p; striker.vy = dy/len * p;
+        shooting = true; shots++; updateInfo();
+    }
+    start = null;
+});
+
+function draw() {
+    ctx.fillStyle = "#7c4a1e"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#f5deb3"; ctx.fillRect(6, 6, W-12, H-12);
+    ctx.strokeStyle = "#7c4a1e"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(W/2, H/2, 45, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(40, BASE+12); ctx.lineTo(W-40, BASE+12);
+    ctx.moveTo(40, BASE-12); ctx.lineTo(W-40, BASE-12); ctx.stroke();
+    ctx.fillStyle = "#111";
+    pockets.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], PR, 0, 7); ctx.fill(); });
+    all().forEach(b => {
+        ctx.fillStyle = b.col; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
+        ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.stroke();
+    });
+    if (start && !shooting) {
+        const dx = start.x - cur.x, dy = start.y - cur.y, len = Math.hypot(dx, dy);
+        if (len > 8) {
+            ctx.strokeStyle = "#1d4ed8"; ctx.setLineDash([6, 6]); ctx.beginPath();
+            ctx.moveTo(striker.x, striker.y);
+            ctx.lineTo(striker.x + dx/len * Math.min(len, 120) * 2, striker.y + dy/len * Math.min(len, 120) * 2);
+            ctx.stroke(); ctx.setLineDash([]);
+        }
+    }
+}
+
+function loop() {
+    if (shooting) { step(); if (!moving()) endShot(); }
+    draw();
+    requestAnimationFrame(loop);
+}
+resetGame(); loop();
+</script>
+</body>
+</html>

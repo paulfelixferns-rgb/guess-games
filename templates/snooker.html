@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Snooker</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #d9f2d9; text-align: center; margin: 0; padding: 8px; }
+        .card { background: white; max-width: 480px; margin: auto; padding: 10px; border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        h1 { font-size: 24px; margin: 6px 0; }
+        canvas { width: 100%; max-width: 420px; height: auto; touch-action: none; border-radius: 10px; }
+        .info { font-size: 17px; font-weight: bold; margin: 6px 0; }
+        button { padding: 12px 22px; font-size: 16px; border: none; border-radius: 10px; background: #16a34a; color: white; }
+        .back { display: inline-block; margin-top: 12px; font-size: 17px; color: #2563eb; text-decoration: none; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>Snooker</h1>
+    <p class="info">Score: <span id="score">0</span> | Shots: <span id="shots">0</span></p>
+    <p id="msg">Drag back from anywhere and release to shoot.</p>
+    <canvas id="c"></canvas>
+    <p>Red = 1 point. Colours: yellow 2, green 3, brown 4, blue 5, pink 6, black 7. Potting the white costs 4.</p>
+    <button onclick="resetGame()">New Game</button><br>
+    <a class="back" href="/">Back to Games</a>
+</div>
+
+<script>
+const c = document.getElementById("c"), ctx = c.getContext("2d");
+const W = 360, H = 620, M = 20, R = 9, PR = 18;
+c.width = W; c.height = H;
+const pockets = [[M,M],[W-M,M],[M,H/2],[W-M,H/2],[M,H-M],[W-M,H-M]];
+const colours = [
+    ["yellow",2,"#facc15",W/2-55,470], ["green",3,"#16a34a",W/2+55,470],
+    ["brown",4,"#92400e",W/2,470], ["blue",5,"#2563eb",W/2,310],
+    ["pink",6,"#f472b6",W/2,222], ["black",7,"#111111",W/2,70]
+];
+let balls, cue, score, shots, shooting, potted, start = null, cur = null;
+
+function mk(x, y, col, type, v, sx, sy) {
+    return {x, y, vx:0, vy:0, r:R, m:1, col, type, v, sx, sy, in:false};
+}
+
+function resetGame() {
+    balls = [];
+    for (let row = 0; row < 5; row++) {
+        for (let i = 0; i <= row; i++) {
+            balls.push(mk(W/2 + (i - row/2) * (2*R+1), 200 - row * (2*R-1), "#dc2626", "red", 1));
+        }
+    }
+    colours.forEach(k => balls.push(mk(k[3], k[4], k[2], "colour", k[1], k[3], k[4])));
+    cue = mk(W/2, 520, "#ffffff", "cue", 0);
+    balls.push(cue);
+    score = 0; shots = 0; shooting = false; potted = [];
+    document.getElementById("msg").innerText = "Drag back from anywhere and release to shoot.";
+    updateInfo();
+}
+
+function updateInfo() {
+    document.getElementById("score").innerText = score;
+    document.getElementById("shots").innerText = shots;
+}
+
+function place(b, x, y) {
+    let t = 0;
+    while (t < 30 && balls.some(o => o !== b && !o.in && Math.hypot(o.x-x, o.y-y) < 2*R+1)) { y -= 2*R+1; t++; }
+    b.x = x; b.y = y; b.vx = b.vy = 0; b.in = false;
+}
+
+function collide(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = a.r + b.r;
+    if (d === 0 || d >= min) return;
+    const nx = dx/d, ny = dy/d, o = min - d;
+    a.x -= nx*o*b.m/(a.m+b.m); a.y -= ny*o*b.m/(a.m+b.m);
+    b.x += nx*o*a.m/(a.m+b.m); b.y += ny*o*a.m/(a.m+b.m);
+    const rv = (b.vx-a.vx)*nx + (b.vy-a.vy)*ny;
+    if (rv < 0) {
+        const j = -(1+0.95)*rv/(1/a.m + 1/b.m);
+        a.vx -= j*nx/a.m; a.vy -= j*ny/a.m;
+        b.vx += j*nx/b.m; b.vy += j*ny/b.m;
+    }
+}
+
+function step() {
+    const n = 4, live = balls.filter(b => !b.in);
+    for (let s = 0; s < n; s++) {
+        live.forEach(b => {
+            if (b.in) return;
+            b.x += b.vx/n; b.y += b.vy/n;
+            const f = Math.pow(0.985, 1/n); b.vx *= f; b.vy *= f;
+            for (const p of pockets) {
+                if (Math.hypot(b.x-p[0], b.y-p[1]) < PR) { potBall(b); return; }
+            }
+            if (b.x < M+R) { b.x = M+R; b.vx = -b.vx*0.8; }
+            if (b.x > W-M-R) { b.x = W-M-R; b.vx = -b.vx*0.8; }
+            if (b.y < M+R) { b.y = M+R; b.vy = -b.vy*0.8; }
+            if (b.y > H-M-R) { b.y = H-M-R; b.vy = -b.vy*0.8; }
+        });
+        for (let i = 0; i < live.length; i++)
+            for (let j = i+1; j < live.length; j++)
+                if (!live[i].in && !live[j].in) collide(live[i], live[j]);
+    }
+    live.forEach(b => { if (Math.hypot(b.vx, b.vy) < 0.04) b.vx = b.vy = 0; });
+}
+
+function potBall(b) {
+    b.in = true; b.vx = b.vy = 0;
+    potted.push(b);
+    if (b.type === "red") score += 1;
+    else if (b.type === "colour") score += b.v;
+    else score -= 4;
+}
+
+function moving() { return balls.some(b => !b.in && (b.vx || b.vy)); }
+
+function endShot() {
+    shooting = false;
+    const redsLeft = balls.some(b => b.type === "red" && !b.in);
+    let msg = "Your shot.";
+    potted.forEach(b => {
+        if (b.type === "cue") { place(b, W/2, 520); msg = "Foul! White potted: -4."; }
+        else if (b.type === "colour" && redsLeft) { place(b, b.sx, b.sy); }
+    });
+    potted = [];
+    if (!balls.some(b => b.type !== "cue" && !b.in)) msg = "Table cleared! Final score: " + score;
+    document.getElementById("msg").innerText = msg;
+    updateInfo();
+}
+
+function pos(e) {
+    const r = c.getBoundingClientRect();
+    return {x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height};
+}
+
+c.addEventListener("pointerdown", e => { if (!shooting && !cue.in) { start = pos(e); cur = start; } });
+c.addEventListener("pointermove", e => { if (start) cur = pos(e); });
+window.addEventListener("pointerup", () => {
+    if (!start) return;
+    const dx = start.x - cur.x, dy = start.y - cur.y, len = Math.hypot(dx, dy);
+    if (len > 8) {
+        const p = Math.min(len, 120) / 120 * 16;
+        cue.vx = dx/len * p; cue.vy = dy/len * p;
+        shooting = true; shots++; updateInfo();
+    }
+    start = null;
+});
+
+function draw() {
+    ctx.fillStyle = "#7c4a1e"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#15803d"; ctx.fillRect(M, M, W-2*M, H-2*M);
+    ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.beginPath();
+    ctx.moveTo(M, 470); ctx.lineTo(W-M, 470); ctx.stroke();
+    ctx.fillStyle = "#000";
+    pockets.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], PR, 0, 7); ctx.fill(); });
+    balls.forEach(b => {
+        if (b.in) return;
+        ctx.fillStyle = b.col; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
+        ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.stroke();
+    });
+    if (start && !shooting) {
+        const dx = start.x - cur.x, dy = start.y - cur.y, len = Math.hypot(dx, dy);
+        if (len > 8) {
+            ctx.strokeStyle = "#fff"; ctx.setLineDash([6, 6]); ctx.beginPath();
+            ctx.moveTo(cue.x, cue.y);
+            ctx.lineTo(cue.x + dx/len * Math.min(len, 120) * 2, cue.y + dy/len * Math.min(len, 120) * 2);
+            ctx.stroke(); ctx.setLineDash([]);
+        }
+    }
+}
+
+function loop() {
+    if (shooting) { step(); if (!moving()) endShot(); }
+    draw();
+    requestAnimationFrame(loop);
+}
+resetGame(); loop();
+</script>
+</body>
+</html>
