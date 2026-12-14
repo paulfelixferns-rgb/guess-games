@@ -597,3 +597,18 @@ def evaluate_chess_board():
             score -= value
 
     return score
+@app.get("/snooker", response_class=HTMLResponse)
+async def snooker_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="snooker.html",
+        context={"request": request}
+    )
+
+@app.get("/carrom", response_class=HTMLResponse)
+async def carrom_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="carrom.html",
+        context={"request": request}
+    )
