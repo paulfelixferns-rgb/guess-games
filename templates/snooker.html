@@ -10,17 +10,23 @@
         h1 { font-size: 24px; margin: 6px 0; }
         canvas { width: 100%; max-width: 420px; height: auto; touch-action: none; border-radius: 10px; }
         .info { font-size: 17px; font-weight: bold; margin: 6px 0; }
-        button { padding: 12px 22px; font-size: 16px; border: none; border-radius: 10px; background: #16a34a; color: white; }
+        button { padding: 12px 18px; font-size: 16px; border: none; border-radius: 10px; background: #16a34a; color: white; margin: 3px; }
+        button.mode { background: #2563eb; }
         .back { display: inline-block; margin-top: 12px; font-size: 17px; color: #2563eb; text-decoration: none; }
     </style>
 </head>
 <body>
 <div class="card">
     <h1>Snooker</h1>
-    <p class="info">Score: <span id="score">0</span> | Shots: <span id="shots">0</span></p>
-    <p id="msg">Drag back from anywhere and release to shoot.</p>
+    <div>
+        <button class="mode" onclick="setMode('cpu')">vs Computer</button>
+        <button class="mode" onclick="setMode('2p')">2 Players</button>
+    </div>
+    <p class="info"><span id="p0"></span> &nbsp;|&nbsp; <span id="p1"></span></p>
+    <p class="info" id="turn"></p>
+    <p id="msg"></p>
     <canvas id="c"></canvas>
-    <p>Red = 1 point. Colours: yellow 2, green 3, brown 4, blue 5, pink 6, black 7. Potting the white costs 4.</p>
+    <p>Red = 1. Yellow 2, green 3, brown 4, blue 5, pink 6, black 7. Foul = at least 4 points to the opponent.</p>
     <button onclick="resetGame()">New Game</button><br>
     <a class="back" href="/">Back to Games</a>
 </div>
@@ -35,31 +41,50 @@ const colours = [
     ["brown",4,"#92400e",W/2,470], ["blue",5,"#2563eb",W/2,310],
     ["pink",6,"#f472b6",W/2,222], ["black",7,"#111111",W/2,70]
 ];
-let balls, cue, score, shots, shooting, potted, start = null, cur = null;
+let balls, cue, mode = "cpu", player, scores, target, seqIdx, over, shooting, potted, firstHit;
+let start = null, cur = null, aimLine = null, cpuBusy = false, gid = 0;
 
-function mk(x, y, col, type, v, sx, sy) {
-    return {x, y, vx:0, vy:0, r:R, m:1, col, type, v, sx, sy, in:false};
+function mk(x, y, col, type, v, name, sx, sy) {
+    return {x, y, vx:0, vy:0, r:R, m:1, col, type, v, name, sx, sy, in:false};
 }
 
+function names() { return ["Player 1", mode === "cpu" ? "Computer" : "Player 2"]; }
+
+function setMode(m) { mode = m; resetGame(); }
+
 function resetGame() {
+    gid++;
     balls = [];
     for (let row = 0; row < 5; row++) {
         for (let i = 0; i <= row; i++) {
-            balls.push(mk(W/2 + (i - row/2) * (2*R+1), 200 - row * (2*R-1), "#dc2626", "red", 1));
+            balls.push(mk(W/2 + (i - row/2) * (2*R+1), 200 - row * (2*R-1), "#dc2626", "red", 1, "red"));
         }
     }
-    colours.forEach(k => balls.push(mk(k[3], k[4], k[2], "colour", k[1], k[3], k[4])));
-    cue = mk(W/2, 520, "#ffffff", "cue", 0);
+    colours.forEach(k => balls.push(mk(k[3], k[4], k[2], "colour", k[1], k[0], k[3], k[4])));
+    cue = mk(W/2, 520, "#ffffff", "cue", 0, "white");
     balls.push(cue);
-    score = 0; shots = 0; shooting = false; potted = [];
-    document.getElementById("msg").innerText = "Drag back from anywhere and release to shoot.";
+    scores = [0, 0]; player = 0; target = "red"; seqIdx = 0;
+    over = false; shooting = false; potted = []; firstHit = null; aimLine = null; cpuBusy = false;
+    setMsg("Drag back from anywhere and release to shoot.");
     updateInfo();
 }
 
-function updateInfo() {
-    document.getElementById("score").innerText = score;
-    document.getElementById("shots").innerText = shots;
+function setMsg(t) { document.getElementById("msg").innerText = t; }
+
+function targetText() {
+    if (target === "red") return "a RED";
+    if (target === "colour") return "a COLOUR";
+    return "the " + colours[seqIdx][0].toUpperCase();
 }
+
+function updateInfo() {
+    const n = names();
+    document.getElementById("p0").innerText = (player === 0 && !over ? "▶ " : "") + n[0] + ": " + scores[0];
+    document.getElementById("p1").innerText = (player === 1 && !over ? "▶ " : "") + n[1] + ": " + scores[1];
+    document.getElementById("turn").innerText = over ? "Game over" : n[player] + ": pot " + targetText();
+}
+
+function redsLeft() { return balls.some(b => b.type === "red" && !b.in); }
 
 function place(b, x, y) {
     let t = 0;
@@ -69,7 +94,7 @@ function place(b, x, y) {
 
 function collide(a, b) {
     const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = a.r + b.r;
-    if (d === 0 || d >= min) return;
+    if (d === 0 || d >= min) return false;
     const nx = dx/d, ny = dy/d, o = min - d;
     a.x -= nx*o*b.m/(a.m+b.m); a.y -= ny*o*b.m/(a.m+b.m);
     b.x += nx*o*a.m/(a.m+b.m); b.y += ny*o*a.m/(a.m+b.m);
@@ -79,6 +104,7 @@ function collide(a, b) {
         a.vx -= j*nx/a.m; a.vy -= j*ny/a.m;
         b.vx += j*nx/b.m; b.vy += j*ny/b.m;
     }
+    return true;
 }
 
 function step() {
@@ -89,7 +115,7 @@ function step() {
             b.x += b.vx/n; b.y += b.vy/n;
             const f = Math.pow(0.985, 1/n); b.vx *= f; b.vy *= f;
             for (const p of pockets) {
-                if (Math.hypot(b.x-p[0], b.y-p[1]) < PR) { potBall(b); return; }
+                if (Math.hypot(b.x-p[0], b.y-p[1]) < PR) { b.in = true; b.vx = b.vy = 0; potted.push(b); return; }
             }
             if (b.x < M+R) { b.x = M+R; b.vx = -b.vx*0.8; }
             if (b.x > W-M-R) { b.x = W-M-R; b.vx = -b.vx*0.8; }
@@ -97,52 +123,150 @@ function step() {
             if (b.y > H-M-R) { b.y = H-M-R; b.vy = -b.vy*0.8; }
         });
         for (let i = 0; i < live.length; i++)
-            for (let j = i+1; j < live.length; j++)
-                if (!live[i].in && !live[j].in) collide(live[i], live[j]);
+            for (let j = i+1; j < live.length; j++) {
+                const a = live[i], b = live[j];
+                if (a.in || b.in) continue;
+                const hit = collide(a, b);
+                if (hit && firstHit === null) {
+                    if (a === cue) firstHit = b; else if (b === cue) firstHit = a;
+                }
+            }
     }
     live.forEach(b => { if (Math.hypot(b.vx, b.vy) < 0.04) b.vx = b.vy = 0; });
 }
 
-function potBall(b) {
-    b.in = true; b.vx = b.vy = 0;
-    potted.push(b);
-    if (b.type === "red") score += 1;
-    else if (b.type === "colour") score += b.v;
-    else score -= 4;
-}
-
 function moving() { return balls.some(b => !b.in && (b.vx || b.vy)); }
 
-function endShot() {
-    shooting = false;
-    const redsLeft = balls.some(b => b.type === "red" && !b.in);
-    let msg = "Your shot.";
-    potted.forEach(b => {
-        if (b.type === "cue") { place(b, W/2, 520); msg = "Foul! White potted: -4."; }
-        else if (b.type === "colour" && redsLeft) { place(b, b.sx, b.sy); }
-    });
-    potted = [];
-    if (!balls.some(b => b.type !== "cue" && !b.in)) msg = "Table cleared! Final score: " + score;
-    document.getElementById("msg").innerText = msg;
-    updateInfo();
+function isTarget(b) {
+    if (target === "red") return b.type === "red";
+    if (target === "colour") return b.type === "colour";
+    return b.type === "colour" && b.v === 2 + seqIdx;
 }
+
+function fire(vx, vy) {
+    cue.vx = vx; cue.vy = vy;
+    shooting = true; firstHit = null; potted = [];
+}
+
+function evaluate() {
+    shooting = false;
+    const n = names(), me = player, opp = 1 - player;
+    const pr = potted.filter(b => b.type === "red");
+    const pc = potted.filter(b => b.type === "colour");
+    const cuePotted = potted.includes(cue);
+    let foul = false, pen = 4, msg = "", keep = false;
+
+    if (!firstHit) { foul = true; msg = "No ball was hit."; }
+    else if (!isTarget(firstHit)) { foul = true; pen = Math.max(pen, firstHit.v || 4); msg = "Wrong ball hit first."; }
+    if (cuePotted) { foul = true; msg = "White ball potted."; }
+    if (target === "red" && pc.length) { foul = true; pen = Math.max(pen, ...pc.map(b => b.v)); msg = "Colour potted instead of a red."; }
+    if (target === "colour" && (pr.length || pc.length > 1)) { foul = true; msg = "Wrong ball potted."; }
+    if (target === "seq" && pc.some(b => b.v !== 2 + seqIdx)) { foul = true; pen = Math.max(pen, ...pc.map(b => b.v)); msg = "Wrong colour potted."; }
+
+    if (foul) {
+        scores[opp] += pen;
+        pc.forEach(b => place(b, b.sx, b.sy));
+        if (cuePotted) place(cue, W/2, 520);
+        if (target === "colour") target = redsLeft() ? "red" : "seq";
+        player = opp;
+        msg = "FOUL! " + msg + " " + n[opp] + " gets " + pen + ".";
+    } else if (target === "red") {
+        if (pr.length) { scores[me] += pr.length; target = "colour"; keep = true; msg = n[me] + " potted " + pr.length + " red. Now a colour."; }
+        else { player = opp; msg = "No pot. " + n[opp] + "'s turn."; }
+    } else if (target === "colour") {
+        if (pc.length === 1) {
+            scores[me] += pc[0].v; place(pc[0], pc[0].sx, pc[0].sy);
+            target = redsLeft() ? "red" : "seq"; keep = true;
+            msg = n[me] + " potted " + pc[0].name + " (" + pc[0].v + ").";
+        } else {
+            target = redsLeft() ? "red" : "seq"; player = opp; msg = "No pot. " + n[opp] + "'s turn.";
+        }
+    } else {
+        if (pc.length === 1) {
+            scores[me] += pc[0].v; seqIdx++; keep = true;
+            msg = n[me] + " potted " + pc[0].name + " (" + pc[0].v + ").";
+        } else { player = opp; msg = "Missed. " + n[opp] + "'s turn."; }
+    }
+    potted = [];
+
+    if (seqIdx >= 6 || !balls.some(b => b.type !== "cue" && !b.in)) {
+        over = true;
+        const w = scores[0] === scores[1] ? "It's a draw!" : (scores[0] > scores[1] ? n[0] : n[1]) + " wins!";
+        msg = "Game over. " + w + " (" + scores[0] + " - " + scores[1] + ")";
+    }
+    setMsg(msg);
+    updateInfo();
+    if (!over && mode === "cpu" && player === 1) scheduleCpu();
+}
+
+function segDist(px, py, ax, ay, bx, by) {
+    const dx = bx-ax, dy = by-ay, l2 = dx*dx + dy*dy;
+    let t = l2 ? ((px-ax)*dx + (py-ay)*dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t*dx), py - (ay + t*dy));
+}
+
+function clear(ax, ay, bx, by, ignore) {
+    return !balls.some(b => !b.in && !ignore.includes(b) && segDist(b.x, b.y, ax, ay, bx, by) < 2*R - 1);
+}
+
+function scheduleCpu() {
+    const id = gid; cpuBusy = true;
+    setTimeout(() => { if (id === gid) cpuPlan(id); }, 700);
+}
+
+function cpuPlan(id) {
+    const targets = balls.filter(b => !b.in && b.type !== "cue" && isTarget(b));
+    let best = null;
+    targets.forEach(t => pockets.forEach(p => {
+        const dx = p[0]-t.x, dy = p[1]-t.y, d2 = Math.hypot(dx, dy);
+        const ux = dx/d2, uy = dy/d2;
+        const gx = t.x - ux*2*R, gy = t.y - uy*2*R;
+        if (gx < M+R || gx > W-M-R || gy < M+R || gy > H-M-R) return;
+        const cx = gx - cue.x, cy = gy - cue.y, d1 = Math.hypot(cx, cy);
+        if (d1 < 1) return;
+        const cos = (cx*ux + cy*uy) / d1;
+        if (cos < 0.35) return;
+        if (!clear(cue.x, cue.y, gx, gy, [cue, t])) return;
+        if (!clear(t.x, t.y, p[0], p[1], [t, cue])) return;
+        const sc = cos*100 - (d1 + d2)*0.08 + (t.v || 0)*2;
+        if (!best || sc > best.sc) best = {sc, ang: Math.atan2(cy, cx), d1, d2};
+    }));
+    let ang, v;
+    if (best) {
+        ang = best.ang + (Math.random() - 0.5) * 0.04;
+        v = Math.min(16, Math.max(4, (best.d1 + best.d2*1.5)/50 + 2));
+    } else {
+        let near = targets[0];
+        targets.forEach(t => { if (Math.hypot(t.x-cue.x, t.y-cue.y) < Math.hypot(near.x-cue.x, near.y-cue.y)) near = t; });
+        ang = Math.atan2(near.y - cue.y, near.x - cue.x) + (Math.random() - 0.5) * 0.1;
+        v = 6;
+    }
+    aimLine = [cue.x, cue.y, cue.x + Math.cos(ang)*120, cue.y + Math.sin(ang)*120];
+    setTimeout(() => {
+        if (id !== gid) return;
+        aimLine = null; cpuBusy = false;
+        fire(Math.cos(ang)*v, Math.sin(ang)*v);
+    }, 900);
+}
+
+function canHuman() { return !shooting && !over && !cpuBusy && !(mode === "cpu" && player === 1); }
 
 function pos(e) {
     const r = c.getBoundingClientRect();
     return {x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height};
 }
 
-c.addEventListener("pointerdown", e => { if (!shooting && !cue.in) { start = pos(e); cur = start; } });
+c.addEventListener("pointerdown", e => { if (canHuman()) { start = pos(e); cur = start; } });
 c.addEventListener("pointermove", e => { if (start) cur = pos(e); });
 window.addEventListener("pointerup", () => {
     if (!start) return;
     const dx = start.x - cur.x, dy = start.y - cur.y, len = Math.hypot(dx, dy);
-    if (len > 8) {
-        const p = Math.min(len, 120) / 120 * 16;
-        cue.vx = dx/len * p; cue.vy = dy/len * p;
-        shooting = true; shots++; updateInfo();
-    }
     start = null;
+    if (len > 8 && canHuman()) {
+        const p = Math.min(len, 120) / 120 * 16;
+        fire(dx/len * p, dy/len * p);
+    }
 });
 
 function draw() {
@@ -157,19 +281,20 @@ function draw() {
         ctx.fillStyle = b.col; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
         ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.stroke();
     });
-    if (start && !shooting) {
+    let line = aimLine;
+    if (!line && start && canHuman()) {
         const dx = start.x - cur.x, dy = start.y - cur.y, len = Math.hypot(dx, dy);
-        if (len > 8) {
-            ctx.strokeStyle = "#fff"; ctx.setLineDash([6, 6]); ctx.beginPath();
-            ctx.moveTo(cue.x, cue.y);
-            ctx.lineTo(cue.x + dx/len * Math.min(len, 120) * 2, cue.y + dy/len * Math.min(len, 120) * 2);
-            ctx.stroke(); ctx.setLineDash([]);
-        }
+        if (len > 8) line = [cue.x, cue.y, cue.x + dx/len*Math.min(len,120)*2, cue.y + dy/len*Math.min(len,120)*2];
+    }
+    if (line) {
+        ctx.strokeStyle = "#fff"; ctx.setLineDash([6, 6]); ctx.beginPath();
+        ctx.moveTo(line[0], line[1]); ctx.lineTo(line[2], line[3]);
+        ctx.stroke(); ctx.setLineDash([]);
     }
 }
 
 function loop() {
-    if (shooting) { step(); if (!moving()) endShot(); }
+    if (shooting) { step(); if (!moving()) evaluate(); }
     draw();
     requestAnimationFrame(loop);
 }
