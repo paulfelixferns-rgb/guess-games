@@ -7,6 +7,40 @@ from fastapi.templating import Jinja2Templates
 app = FastAPI(title="Games")
 templates = Jinja2Templates(directory="templates")
 
+import json, os, threading
+from datetime import datetime, timedelta, timezone
+
+STATS_FILE = "stats.json"
+stats_lock = threading.Lock()
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def load_stats():
+    if os.path.exists(STATS_FILE):
+        try:
+            with open(STATS_FILE) as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+def record_view(page):
+    today = datetime.now(IST).strftime("%Y-%m-%d")
+    with stats_lock:
+        data = load_stats()
+        data.setdefault(today, {})
+        data[today][page] = data[today].get(page, 0) + 1
+        with open(STATS_FILE, "w") as f:
+            json.dump(data, f)
+
+@app.middleware("http")
+async def count_views(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    is_html = response.headers.get("content-type", "").startswith("text/html")
+    if request.method == "GET" and response.status_code == 200 and is_html and path != "/stats":
+        record_view(path)
+    return response
+
 # Guess the Number
 secret_number = random.randint(1, 100)
 attempts = 0
