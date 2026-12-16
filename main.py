@@ -646,3 +646,36 @@ async def carrom_page(request: Request):
         name="carrom.html",
         context={"request": request}
     )
+@app.get("/stats", response_class=HTMLResponse)
+async def stats_page():
+    data = load_stats()
+    pages = sorted({p for d in data.values() for p in d})
+    head = "".join(f"<th>{'Home' if p == '/' else p.strip('/')}</th>" for p in pages)
+    rows = ""
+    for day in sorted(data, reverse=True):
+        cells = "".join(f"<td>{data[day].get(p, 0)}</td>" for p in pages)
+        rows += f"<tr><td>{day}</td>{cells}<td><b>{sum(data[day].values())}</b></td></tr>"
+    totals = "".join(f"<td><b>{sum(d.get(p, 0) for d in data.values())}</b></td>" for p in pages)
+    grand = sum(sum(d.values()) for d in data.values())
+    html = f"""
+    <html><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stats</title>
+    <style>
+        body {{ font-family: Arial; background: #d9f2d9; padding: 10px; text-align: center; }}
+        .box {{ background: white; padding: 12px; border-radius: 12px; overflow-x: auto; }}
+        table {{ border-collapse: collapse; margin: auto; }}
+        th, td {{ border: 1px solid #ccc; padding: 6px 10px; font-size: 14px; }}
+        th {{ background: #e2e8f0; }}
+    </style></head>
+    <body><div class="box">
+    <h2>Daywise Page Views</h2>
+    <table>
+        <tr><th>Date</th>{head}<th>Total</th></tr>
+        {rows}
+        <tr><td><b>All days</b></td>{totals}<td><b>{grand}</b></td></tr>
+    </table>
+    <p><a href="/">Back to Games</a></p>
+    </div></body></html>
+    """
+    return HTMLResponse(html)
