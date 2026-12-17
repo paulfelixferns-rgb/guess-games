@@ -6,31 +6,55 @@ from fastapi.templating import Jinja2Templates
 
 app = FastAPI(title="Games")
 templates = Jinja2Templates(directory="templates")
-
-import json, os, threading
+import os
 from datetime import datetime, timedelta, timezone
+import psycopg
+from starlette.concurrency import run_in_threadpool
 
-STATS_FILE = "stats.json"
-stats_lock = threading.Lock()
+DATABASE_URL = os.environ.get("DATABASE_URL")
 IST = timezone(timedelta(hours=5, minutes=30))
 
-def load_stats():
-    if os.path.exists(STATS_FILE):
-        try:
-            with open(STATS_FILE) as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    return {}
+def init_db():
+    with psycopg.connect(DATABASE_URL, connect_timeout=10) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS page_views (
+                day DATE NOT NULL,
+                page TEXT NOT NULL,
+                views INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, page)
+            )
+        """)
+
+try:
+    init_db()
+except Exception as e:
+    print("stats init error:", e)
 
 def record_view(page):
-    today = datetime.now(IST).strftime("%Y-%m-%d")
-    with stats_lock:
-        data = load_stats()
-        data.setdefault(today, {})
-        data[today][page] = data[today].get(page, 0) + 1
-        with open(STATS_FILE, "w") as f:
-            json.dump(data, f)
+    today = datetime.now(IST).date()
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=10) as conn:
+            conn.execute(
+                """INSERT INTO page_views (day, page, views) VALUES (%s, %s, 1)
+                   ON CONFLICT (day, page)
+                   DO UPDATE SET views = page_views.views + 1""",
+                (today, page),
+            )
+    except Exception as e:
+        print("stats error:", e)
+
+def load_stats():
+    data = {}
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=10) as conn:
+            rows = conn.execute(
+                "SELECT day, page, views FROM page_views ORDER BY day"
+            ).fetchall()
+        for day, page, views in rows:
+            data.setdefault(day.strftime("%Y-%m-%d"), {})[page] = views
+    except Exception as e:
+        print("stats load error:", e)
+    return data
 
 @app.middleware("http")
 async def count_views(request: Request, call_next):
@@ -38,8 +62,9 @@ async def count_views(request: Request, call_next):
     path = request.url.path
     is_html = response.headers.get("content-type", "").startswith("text/html")
     if request.method == "GET" and response.status_code == 200 and is_html and path != "/stats":
-        record_view(path)
+        await run_in_threadpool(record_view, path)
     return response
+
 
 # Guess the Number
 secret_number = random.randint(1, 100)
